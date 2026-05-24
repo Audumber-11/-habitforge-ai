@@ -1,0 +1,554 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TaskType {
+  DAILY
+  WEEKLY
+  MONTHLY
+  ONETIME
+  RECURRING
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  ARCHIVED
+}
+
+enum HabitFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum ChallengeStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum MembershipRole {
+  MEMBER
+  ADMIN
+  MODERATOR
+}
+
+// ─── USER ─────────────────────────────────────────────────────
+model User {
+  id            String   @id @default(cuid())
+  name          String?
+  email         String   @unique
+  emailVerified DateTime?
+  image         String?
+  passwordHash  String?
+  bio           String?
+  timezone      String   @default("UTC")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Gamification
+  xp            Int      @default(0)
+  level         Int      @default(1)
+  streak        Int      @default(0)
+  longestStreak Int      @default(0)
+  lastActiveAt  DateTime @default(now())
+  lastCheckInAt DateTime?
+
+  // Preferences
+  theme         String   @default("dark")
+  emailNotifications Boolean @default(true)
+  pushNotifications  Boolean @default(true)
+  focusDuration      Int     @default(25)
+
+  // Auth
+  accounts     Account[]
+  sessions     Session[]
+  authenticators Authenticator[]
+
+  // Relations
+  habits        Habit[]
+  habitLogs     HabitLog[]
+  tasks         Task[]
+  taskCategories TaskCategory[]
+  monthlyGoals  MonthlyGoal[]
+  dailyCheckIns DailyCheckIn[]
+  analytics     ProductivityAnalytics[]
+  moodEntries   MoodEntry[]
+  reminders     Reminder[]
+  achievements  Achievement[]
+  aiInsights    AIInsight[]
+  xpTransactions XPTransaction[]
+
+  // Community
+  memberships      GroupMember[]
+  groupMessages    GroupMessage[]
+  challengesCreated Challenge[]
+  challengeParticipants ChallengeParticipant[]
+  challengeProgress     ChallengeProgress[]
+  leaderboardEntries    LeaderboardEntry[]
+  goals         Goal[]
+
+  // Focus timer sessions
+  focusSessions FocusSession[]
+
+  @@map("users")
+}
+
+// ─── AUTH (NextAuth) ─────────────────────────────────────────
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model Authenticator {
+  id                   String   @id @default(cuid())
+  credentialID         String   @unique
+  userId               String
+  providerAccountId    String
+  credentialPublicKey  String
+  counter              Int
+  credentialDeviceType String
+  credentialBackedUp   Boolean
+  transports           String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("authenticators")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ─── GOALS (Long-term) ───────────────────────────────────────
+model Goal {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  description String?
+  targetDate  DateTime?
+  completed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  milestones Milestone[]
+
+  @@map("goals")
+}
+
+model Milestone {
+  id          String   @id @default(cuid())
+  goalId      String
+  title       String
+  completed   Boolean  @default(false)
+  dueDate     DateTime?
+  createdAt   DateTime @default(now())
+
+  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@map("milestones")
+}
+
+// ─── HABITS ──────────────────────────────────────────────────
+model Habit {
+  id          String         @id @default(cuid())
+  userId      String
+  title       String
+  description String?
+  icon        String         @default("check-circle")
+  color       String         @default("#6366f1")
+  frequency   HabitFrequency @default(DAILY)
+  targetCount Int            @default(1)
+  timeOfDay   String?        // morning, afternoon, evening
+  daysOfWeek  Int            @default(127) // bitmask: 1=Sun, 2=Mon, ..., 64=Sat
+  active      Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  logs  HabitLog[]
+  reminders Reminder[]
+
+  @@map("habits")
+}
+
+model HabitLog {
+  id        String   @id @default(cuid())
+  habitId   String
+  userId    String
+  date      DateTime
+  count     Int      @default(1)
+  note      String?
+  createdAt DateTime @default(now())
+
+  habit Habit @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([habitId, userId, date])
+  @@map("habit_logs")
+}
+
+// ─── TASKS ───────────────────────────────────────────────────
+model TaskCategory {
+  id     String @id @default(cuid())
+  userId String
+  name   String
+  color  String @default("#6366f1")
+  icon   String @default("folder")
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks Task[]
+
+  @@unique([userId, name])
+  @@map("task_categories")
+}
+
+model Task {
+  id          String       @id @default(cuid())
+  userId      String
+  categoryId  String?
+  title       String
+  description String?
+  type        TaskType     @default(DAILY)
+  priority    TaskPriority @default(MEDIUM)
+  status      TaskStatus   @default(TODO)
+  dueDate     DateTime?
+  completedAt DateTime?
+  estimatedMinutes Int?
+  actualMinutes    Int?
+  recurringId String?     // group recurring tasks
+  position    Int         @default(0)
+  tags        String[]    @default([])
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category TaskCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subtasks Subtask[]
+  notes    TaskNote[]
+
+  @@map("tasks")
+}
+
+model Subtask {
+  id        String   @id @default(cuid())
+  taskId    String
+  title     String
+  completed Boolean  @default(false)
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@map("subtasks")
+}
+
+model TaskNote {
+  id        String   @id @default(cuid())
+  taskId    String
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@map("task_notes")
+}
+
+// ─── MONTHLY GOALS ───────────────────────────────────────────
+model MonthlyGoal {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  description String?
+  month       Int      // 1-12
+  year        Int
+  progress    Float    @default(0)
+  completed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("monthly_goals")
+}
+
+// ─── DAILY CHECK-IN ──────────────────────────────────────────
+model DailyCheckIn {
+  id            String   @id @default(cuid())
+  userId        String
+  date          DateTime
+  mood          Int?     // 1-5
+  energy        Int?     // 1-5
+  focusScore    Int?     // 0-100
+  productivityScore Int? // 0-100
+  sleepHours    Float?
+  gratitude     String?
+  reflection    String?
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("daily_check_ins")
+}
+
+// ─── MOOD TRACKER ────────────────────────────────────────────
+model MoodEntry {
+  id        String   @id @default(cuid())
+  userId    String
+  mood      Int      // 1-5
+  energy    Int      // 1-5
+  note      String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("mood_entries")
+}
+
+// ─── PRODUCTIVITY ANALYTICS ──────────────────────────────────
+model ProductivityAnalytics {
+  id            String   @id @default(cuid())
+  userId        String
+  date          DateTime
+  score         Int      // 0-100
+  tasksCompleted Int     @default(0)
+  habitsCompleted Int    @default(0)
+  focusMinutes  Int      @default(0)
+  xpEarned      Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("productivity_analytics")
+}
+
+// ─── REMINDERS ───────────────────────────────────────────────
+model Reminder {
+  id        String   @id @default(cuid())
+  userId    String
+  habitId   String?
+  title     String
+  time      String   // HH:mm
+  daysOfWeek Int     @default(127) // bitmask
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  habit Habit? @relation(fields: [habitId], references: [id], onDelete: SetNull)
+
+  @@map("reminders")
+}
+
+// ─── ACHIEVEMENTS ────────────────────────────────────────────
+model Achievement {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  description String?
+  icon        String
+  category    String   // habit_streak, task_master, etc.
+  earnedAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("achievements")
+}
+
+// ─── XP SYSTEM ───────────────────────────────────────────────
+model XPTransaction {
+  id          String   @id @default(cuid())
+  userId      String
+  amount      Int
+  reason      String   // habit_completed, task_done, streak_bonus, etc.
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("xp_transactions")
+}
+
+// ─── FOCUS SESSION ───────────────────────────────────────────
+model FocusSession {
+  id        String   @id @default(cuid())
+  userId    String
+  duration  Int      // minutes
+  taskId    String?
+  startedAt DateTime
+  endedAt   DateTime?
+  completed Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("focus_sessions")
+}
+
+// ─── AI INSIGHTS ─────────────────────────────────────────────
+model AIInsight {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // insight, recommendation, warning, achievement
+  title     String
+  content   String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("ai_insights")
+}
+
+// ─── COMMUNITY ───────────────────────────────────────────────
+model CommunityGroup {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  icon        String   @default("users")
+  isPublic    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members    GroupMember[]
+  messages   GroupMessage[]
+  challenges Challenge[]
+
+  @@map("community_groups")
+}
+
+model GroupMember {
+  id        String         @id @default(cuid())
+  groupId   String
+  userId    String
+  role      MembershipRole @default(MEMBER)
+  joinedAt  DateTime       @default(now())
+
+  group CommunityGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@map("group_members")
+}
+
+model GroupMessage {
+  id        String   @id @default(cuid())
+  groupId   String
+  userId    String
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+
+  group CommunityGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("group_messages")
+}
+
+// ─── CHALLENGES ──────────────────────────────────────────────
+model Challenge {
+  id          String          @id @default(cuid())
+  groupId     String?
+  title       String
+  description String?
+  type        String          // habit_streak, task_count, focus_time
+  target      Int
+  duration    Int             // days
+  startsAt    DateTime
+  endsAt      DateTime
+  status      ChallengeStatus @default(ACTIVE)
+  createdById String
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  group      CommunityGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  createdBy  User                  @relation(fields: [createdById], references: [id])
+  participants ChallengeParticipant[]
+  progress       ChallengeProgress[]
+
+  @@map("challenges")
+}
+
+model ChallengeParticipant {
+  id          String   @id @default(cuid())
+  challengeId String
+  userId      String
+  joinedAt    DateTime @default(now())
+
+  challenge Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, userId])
+  @@map("challenge_participants")
+}
+
+model ChallengeProgress {
+  id          String   @id @default(cuid())
+  challengeId String
+  userId      String
+  progress    Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  challenge Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, userId])
+  @@map("challenge_progress")
+}
+
+// ─── LEADERBOARDS ────────────────────────────────────────────
+model LeaderboardEntry {
+  id        String   @id @default(cuid())
+  userId    String
+  period    String   // daily, weekly, monthly, all_time
+  score     Int
+  rank      Int?
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, period])
+  @@map("leaderboard_entries")
+}
